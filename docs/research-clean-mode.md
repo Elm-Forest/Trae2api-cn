@@ -11,6 +11,10 @@ chmod 600 ~/.config/trae_key
 python3 scripts/check_research_clean.py
 ```
 
+The deployment explicitly limits Trae to four simultaneous model requests per account (`TRAE_MODEL_REQUEST_PARALLEL_LIMIT=4`). This limit is shared by **all local clients** using the relay. A 4-worker Research3 grading job plus a 3-worker Research1 benchmark job will compete for the same four sessions and may fail with `Trae account session slot busy: parallel limit reached`; **do not raise the configured limit to conceal upstream account capacity**. Coordinate workloads or defer one cohort. The experiment workspace includes a fail-closed socket-capacity preflight.
+
+The container configures `STREAM_TIMEOUT=480` seconds for slow reasoning-heavy upstream responses; callers must separately use an equal-or-larger socket timeout for requests where that is needed. The upstream gateway may bill hidden reasoning tokens beyond the submitted `max_tokens`. This is not a guaranteed compute budget: inspect `usage.completion_tokens_details.reasoning_tokens` and apply a run-level token cap in the experiment harness. Never conceal these tokens or recode them as visible output.
+
 Base URL: `http://127.0.0.1:8000/v1`. Container: `trae2api`. Persistent volume: `trae2api-data`. Docker binds the port to local `127.0.0.1` only. The deployment script creates a temporary `--env-file` derived from `~/.config/trae_key`, removes it immediately, and leaves the original key unchanged. The API key is still inspectable by Docker administrators in the process environment. Do not publish it.
 
 `TRAE_RESEARCH_CLEAN=1` pins `UPSTREAM_MODE=ide`, disables fallback and automatic model switching, disallows `auto`, rejects caller-supplied `tools`, `tool_choice`, `parallel_tool_calls`, `client_context`, tool-result history and non-text message parts. Any rejected request returns HTTP 400; it is never silently sanitized and evaluated as a different experiment.

@@ -34,6 +34,8 @@ if docker run -d --name "$NAME" --restart unless-stopped \
   -e TRAE_AUTH_SOURCE=web-login \
   -e TRAE_RESEARCH_CLEAN=1 \
   -e TRAE_AUTO_ROUTE=0 \
+  -e TRAE_MODEL_REQUEST_PARALLEL_LIMIT=4 \
+  -e STREAM_TIMEOUT=480 \
   -e UPSTREAM_MODE=ide \
   -e WEB_LOGIN_LISTENER_PORT=8766 \
   -v "$VOLUME:/app/data" \
