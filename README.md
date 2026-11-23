@@ -510,3 +510,8 @@ MIT License
 Copyright (c) 2026 autumnsentiment
 
 本项目仅用于学习和研究目的。使用本项目产生的任何后果由使用者自行承担。
+
+
+## Research-clean benchmark mode (text only)
+
+For research papers benchmarking **models as experimental subjects**, use the fail-closed, tool-free IDE adapter documented in [docs/research-clean-mode.md](docs/research-clean-mode.md). The local key file `~/.config/trae_key` remains unchanged; deploy with `./scripts/deploy_research_clean.sh`.

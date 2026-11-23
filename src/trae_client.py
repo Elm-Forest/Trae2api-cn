@@ -1682,6 +1682,9 @@ def _messages_with_client_runtime(
     native_tools: bool = False,
 ) -> list[dict]:
     options = options or {}
+    from . import research_clean
+    if research_clean.enabled():
+        return messages
     if (
         not _tool_protocol_requested(options, messages)
         and "client_context" not in options
@@ -3267,10 +3270,11 @@ def build_llm_chat_body(
         or ""
     ).strip()
     config_name = catalog_config or convert_model_name(model) or model or "glm-5.2"
-    raw_chat_function = str(
-        options.get("_traecode_raw_chat_function")
-        or descriptor.get("raw_chat_function")
-        or "solo_work_lite"
+    from . import research_clean
+    raw_chat_function = (
+        str(options.get("_research_clean_function") or research_clean.function_for_model(model))
+        if research_clean.enabled()
+        else str(options.get("_traecode_raw_chat_function") or descriptor.get("raw_chat_function") or "solo_work_lite")
     ).strip() or "solo_work_lite"
     body = {
         "messages": converted,
@@ -3304,6 +3308,8 @@ def build_llm_chat_body(
             # switch. Sending it can make an otherwise valid tool request fail
             # before model dispatch, while the translator already enforces the
             # caller's serial policy locally.
+    if research_clean.enabled():
+        research_clean.assert_outbound(messages, converted, body)
     return _apply_legacy_reasoning_effort(body, options)
 
 

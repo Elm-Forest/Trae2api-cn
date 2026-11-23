@@ -108,7 +108,18 @@ logger = logging.getLogger("trae-cn-relay")
 
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
-API_KEYS = [k.strip() for k in os.environ.get("RELAY_API_KEYS", "").split(",") if k.strip()]
+def _relay_api_key_values() -> list[str]:
+    """Read local Docker secret file when configured; do not log its contents."""
+    secret_file = os.environ.get("RELAY_API_KEYS_FILE", "").strip()
+    if secret_file:
+        # Fail closed if the operator specified a secret file and it is absent.
+        value = Path(secret_file).read_text(encoding="utf-8").strip()
+    else:
+        value = os.environ.get("RELAY_API_KEYS", "")
+    return [key.strip() for key in value.split(",") if key.strip()]
+
+
+API_KEYS = _relay_api_key_values()
 UPSTREAM_MODE = (os.environ.get("UPSTREAM_MODE", "remote") or "remote").lower()
 _VALID_UPSTREAM_MODES = (
     "remote", "raw", "direct", "auto", "web", "ide", "solo", "work",
@@ -9482,6 +9493,14 @@ async def run_ide_chat(messages, model, stream: bool, options: Optional[dict] = 
     """
 
     options = dict(options or {})
+    from . import research_clean
+    if research_clean.enabled():
+        # This entry uses the minimal IDE text adapter intentionally.
+        # Do not re-enter raw v2 or replay into an Agent endpoint.
+        options.pop("_traecode_raw_chat_function", None)
+        options["_ide_endpoint"] = "/api/agent/v3/llm_utils_chat"
+        options["_legacy_ide_endpoint"] = "/api/agent/v3/llm_utils_chat"
+        options["_disable_upstream_fallback"] = True
     translation_options = _tool_translation_options(options, messages)
     raw_requested = bool(options.get("_traecode_raw_chat_function"))
     legacy_fallback_allowed = not bool(
@@ -12596,9 +12615,25 @@ def _trace_append_failure(trace: Any, endpoint: str, error: Any) -> None:
 
 async def _dispatch_chat(messages, model, stream: bool, options: Optional[dict] = None):
     requested_model = model
+    # Opt-in invariant for reproducible text-only experiments.
+    from . import research_clean
+    if research_clean.enabled():
+        try:
+            research_clean.validate(messages, options or {}, str(model or ""))
+        except ValueError as exc:
+            return _openai_error(400, str(exc), "invalid_request_error")
     options = normalize_reasoning_options(options or {})
+    if research_clean.enabled():
+        options["_upstream_mode"] = "ide"
+        options["_disable_upstream_fallback"] = True
+        options["_disable_traecode_legacy_fallback"] = True
+        options["_research_clean_function"] = research_clean.function_for_model(model)
+        # Do not let a stale account/session native function force raw-v2.
+        options.pop("_traecode_raw_chat_function", None)
     options.setdefault("_requested_model", str(requested_model or "").strip())
     options = _apply_auto_route(messages, options)
+    if research_clean.enabled() and str(options.get("_upstream_mode") or "").strip().lower() != "ide":
+        return _openai_error(400, "research clean mode forbids alternate upstream routing", "invalid_request_error")
     # Resolve the concrete endpoint before selecting an automatic task model.
     # Model availability is product/account scoped; choosing from a global
     # alias table before this point can send an otherwise valid ``auto``
@@ -12620,6 +12655,8 @@ async def _dispatch_chat(messages, model, stream: bool, options: Optional[dict] 
     # intentionally refuses to use static model-name capability tables.
     await _load_multimodal_catalog(messages, options)
     model = _apply_multimodal_switch(messages, model, options)
+    if research_clean.enabled() and str(model) != str(requested_model):
+        return _openai_error(400, "research clean mode forbids automatic model substitution", "invalid_request_error")
     trace = options.get("_upstream_trace")
     if active_tracker is not None:
         # Keep billing/history metadata aligned with the model that will
