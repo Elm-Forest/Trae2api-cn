@@ -16,11 +16,11 @@ for model in required:
     req = Request(base+'/chat/completions',data=json.dumps(body).encode(),
                   headers={'Content-Type':'application/json','Authorization':'Bearer '+key})
     try:
-        with urlopen(req,timeout=30) as response:
+        with urlopen(req,timeout=120) as response:
             result = json.load(response)
         answer = ((result.get('choices') or [{}])[0].get('message') or {}).get('content')
         passed = result.get('model') == model and str(answer).strip() == 'OK'
-        print(model,'PASS' if passed else 'FAIL','input_tokens',(result.get('usage') or {}).get('prompt_tokens'))
+        print(model,'PASS' if passed else 'FAIL','input_tokens',(result.get('usage') or {}).get('prompt_tokens'),'reasoning_tokens',((result.get('usage') or {}).get('completion_tokens_details') or {}).get('reasoning_tokens'))
     except Exception as error:
         passed = False
         print(model,'FAIL',type(error).__name__)
