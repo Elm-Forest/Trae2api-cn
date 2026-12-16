@@ -9,7 +9,8 @@ VOLUME="${TRAE_DATA_VOLUME:-trae2api-data}"
 PORT="${TRAE_PORT:-8000}"
 [[ -s "$KEY_FILE" ]] || { echo "Missing key file: $KEY_FILE" >&2; exit 2; }
 cd "$ROOT"
-docker build -t "$IMAGE" .
+REVISION="$(git rev-parse HEAD)"
+docker build --build-arg "RELAY_BUILD_REVISION=$REVISION" -t "$IMAGE" .
 docker volume create "$VOLUME" >/dev/null
 BACKUP="${NAME}-previous"
 if docker inspect "$BACKUP" >/dev/null 2>&1; then
@@ -50,7 +51,13 @@ fi
 # A healthy web server may still be unable to contact models; smoke-test all 3.
 if (( run_ok )) && TRAE_BASE_URL="http://127.0.0.1:${PORT}/v1" python3 "$ROOT/scripts/check_research_clean.py"; then
   echo "Verified production endpoint: http://127.0.0.1:${PORT}/v1"
-  if (( had_old )); then docker rm "$BACKUP" >/dev/null; fi
+  if (( had_old )); then
+    if [[ "${TRAE_KEEP_PREVIOUS:-0}" == 1 ]]; then
+      echo "Rollback container retained: $BACKUP"
+    else
+      docker rm "$BACKUP" >/dev/null
+    fi
+  fi
   exit 0
 fi
 echo 'New service failed readiness; rolling back previous container' >&2
