@@ -21,6 +21,24 @@ Base URL: `http://127.0.0.1:8000/v1`. Container: `trae2api`. Persistent volume: 
 
 The relay transmits only user-supplied message contents and roles, with required routing/session metadata. An outbound invariant checks each role and text block and forbids injected tool schemas. The selected upstream endpoint is **`/api/agent/v3/llm_utils_chat`**, not `/api/ide/v2/llm_raw_chat` and not Remote `/chat_sessions`. This eliminates local Agent-harness prompt pollution, but **cannot verify that TRAE's own servers add no hidden prompts**. These test results should not be described as equivalent to a direct vendor foundation-model API.
 
+## Response fidelity
+
+Clean mode uses the shared IDE SSE transport, but bypasses text-encoded tool
+recognition and embedded markup rewriting. Literal JSON/XML (including
+`<think>` and tool-call examples) in model text is preserved; explicit
+upstream reasoning fields are kept separate when requested. Queue notices
+are not model output. Unexpected structured native tool events fail the turn
+without replay. Explicit text deltas are appended even when repeated; the
+legacy untyped `response` field still uses prefix-based cumulative snapshot
+detection, so ambiguous provider framing cannot guarantee byte-level fidelity.
+Missing terminal events are errors. Existing provider-identity and usage
+handling remains shared with normal mode.
+
+Run the offline regression suite with:
+```sh
+python -m pytest -q tests/test_research_clean.py tests/test_research_response.py
+```
+
 ## Model identity and test evidence
 
 Three mandatory models: `glm-5.3-flash`, `deepseek-v4.1-flash`, `qwen3.8-flash`. In the earlier controlled clean adapter each passed **20/20** real calls (12 serial, 8 with at most 2 concurrent) on 2026-11-24, plus multi-turn-history and ~1.4K-token-long-prompt tests. The integrated fork was built and independently called successfully as well. Qwen3.8-Flash uses function `solo_agent` because it is not exposed in the `solo_work_lite` catalog; the other two use `solo_work_lite`.

@@ -2085,15 +2085,42 @@ async def _iter_ide_frames(response):
         yield "done", {}
 
 
+class _ResearchText:
+    """Keep literal text; legacy response fields may be cumulative or incremental."""
+
+    def __init__(self):
+        self.raw = ""
+        self.visible = ""
+
+    def add(self, value, *, delta=False):
+        if not isinstance(value, str) or not value:
+            return "", []
+        if delta:
+            piece = value
+        elif value.startswith(self.raw):
+            piece = value[len(self.raw):]
+        elif self.raw.startswith(value):
+            piece = ""
+        else:
+            piece = value
+        self.raw += piece
+        self.visible = self.raw
+        return piece, []
+
+    def finalize(self):
+        return "", []
+
+
 class _IdeTurn:
     """One upstream turn, independent of the client's output format."""
 
-    def __init__(self, model: str, metadata: dict | None):
+    def __init__(self, model: str, metadata: dict | None, *, research_clean=False):
+        self.research_clean = research_clean
         self.model = model
         self.metadata = metadata
         self.tools = NativeToolCalls()
-        self.reasoning = ProtocolTextAccumulator()
-        self.text = ProtocolTextAccumulator()
+        self.reasoning = _ResearchText() if research_clean else ProtocolTextAccumulator()
+        self.text = _ResearchText() if research_clean else ProtocolTextAccumulator()
         self.usage = None
         self.provider = ""
         self.finish_reason = "stop"
@@ -2135,6 +2162,27 @@ class _IdeTurn:
         self.terminal = event == "done"
         reason = _payload_finish_reason(data)
         self.finish_reason = reason or self.finish_reason
+        if self.research_clean:
+            # Native tool records are protocol events, not literal model text.
+            if _extract_native_tool_fragments(data) or str(reason or "").lower() in {
+                "tool_calls", "tool-calls", "function_call", "tool_use", "tool"
+            }:
+                raise InvalidNativeToolArguments(
+                    "Research clean mode received an unexpected native tool event",
+                    retryable=False, usage=self.usage, observed_model_event=True,
+                )
+            if event == "request_wait_in_queue" or data.get("position") is not None:
+                return ""
+            reasoning = _payload_reasoning_text(data)
+            if not reasoning and event == "reasoning_delta":
+                reasoning = _payload_text_delta(data)
+            self.reasoning.add(reasoning, delta=event == "reasoning_delta" and "response" not in data)
+            raw = data.get("response") if isinstance(data.get("response"), str) else ""
+            if not raw and event in {"text_delta", "translated_text", "accumulated", "assistant_message"}:
+                raw = _payload_text_delta(data)
+            delta, _ = self.text.add(raw, delta=event == "text_delta" and "response" not in data)
+            return delta
+
         self.tools.add(
             _extract_native_tool_fragments(data),
             terminal=self.terminal,
@@ -2285,10 +2333,11 @@ async def translate_ide_stream(
     upstream_metadata: Optional[dict] = None,
     include_reasoning: bool = False,
     usage_enricher: Optional[Callable[[Optional[dict]], Awaitable[Optional[dict]]]] = None,
+    research_clean: bool = False,
 ):
     """Translate /api/ide chat or llm_raw_chat SSE into OpenAI SSE."""
     prefix_id = make_id()
-    turn = _IdeTurn(model, upstream_metadata)
+    turn = _IdeTurn(model, upstream_metadata, research_clean=research_clean)
     completion_bytes = 0
     content_count = 0
     last_queue_position = None
@@ -2312,6 +2361,8 @@ async def translate_ide_stream(
             event_type not in {"error", "done"} and obj.get("position") is not None
         ):
             _capture_upstream_metadata(upstream_metadata, obj)
+            if research_clean:
+                continue
             position = obj.get("position", 0)
             if position != last_queue_position:
                 # Preserve the original Trae raw contract: queue notices are
@@ -2356,7 +2407,7 @@ async def translate_ide_stream(
         content_count += 1
         yield openai_chunk(prefix_id, model, {"content": final_text_delta})
 
-    reasoning_summary = compact_reasoning_text(turn.reasoning.raw) if include_reasoning else ""
+    reasoning_summary = (turn.reasoning.raw if research_clean else compact_reasoning_text(turn.reasoning.raw)) if include_reasoning else ""
 
     final_calls = turn.finish_tools(
         require_terminal=require_terminal,
@@ -3505,17 +3556,18 @@ async def collect_nonstream_ide(
     upstream_metadata: Optional[dict] = None,
     include_reasoning: bool = False,
     usage_enricher: Optional[Callable[[Optional[dict]], Awaitable[Optional[dict]]]] = None,
+    research_clean: bool = False,
 ) -> dict:
     prefix_id = make_id()
     full = ""
-    turn = _IdeTurn(model, upstream_metadata)
+    turn = _IdeTurn(model, upstream_metadata, research_clean=research_clean)
     async for frame in _iter_ide_frames(response):
         if frame is _STREAM_HEARTBEAT:
             continue
         event_type, obj = frame
         full += turn.add(event_type, obj, len(full))
     full += turn.finish_text()
-    reasoning_summary = compact_reasoning_text(turn.reasoning.raw) if include_reasoning else ""
+    reasoning_summary = (turn.reasoning.raw if research_clean else compact_reasoning_text(turn.reasoning.raw)) if include_reasoning else ""
     final_calls = turn.finish_tools(
         require_terminal=require_terminal,
         had_content=bool(full.strip()),

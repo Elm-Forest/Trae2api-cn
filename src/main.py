@@ -9502,6 +9502,8 @@ async def run_ide_chat(messages, model, stream: bool, options: Optional[dict] = 
         options["_legacy_ide_endpoint"] = "/api/agent/v3/llm_utils_chat"
         options["_disable_upstream_fallback"] = True
     translation_options = _tool_translation_options(options, messages)
+    if research_clean.enabled():
+        translation_options["research_clean"] = True
     raw_requested = bool(options.get("_traecode_raw_chat_function"))
     legacy_fallback_allowed = not bool(
         options.get("_disable_upstream_fallback")
