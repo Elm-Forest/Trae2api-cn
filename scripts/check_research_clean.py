@@ -2,6 +2,8 @@
 """Small genuine-generation readiness check, no credential printing."""
 import json
 import os
+import re
+from urllib.error import HTTPError
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -21,6 +23,21 @@ for model in required:
         answer = ((result.get('choices') or [{}])[0].get('message') or {}).get('content')
         passed = result.get('model') == model and str(answer).strip() == 'OK'
         print(model,'PASS' if passed else 'FAIL','input_tokens',(result.get('usage') or {}).get('prompt_tokens'),'reasoning_tokens',((result.get('usage') or {}).get('completion_tokens_details') or {}).get('reasoning_tokens'))
+    except HTTPError as error:
+        passed = False
+        try:
+            payload = json.loads(error.read(65536))
+            detail = payload.get("error", {}) if isinstance(payload, dict) else {}
+            message = str(detail.get("message", "")) if isinstance(detail, dict) else ""
+            match = re.search(r"Trae upstream error (\d+)", message)
+            upstream_code = match.group(1) if match else "unknown"
+        except (ValueError, TypeError, OSError):
+            upstream_code = "unknown"
+        print(model, "FAIL", "http_status", error.code, "upstream_code", upstream_code)
+        if error.code == 429 or upstream_code in {"3004", "4008", "4011", "429"}:
+            print("UPSTREAM_LIMIT_REPORTED: stopping remaining readiness probes; check provider access and limits")
+            all_good = False
+            break
     except Exception as error:
         passed = False
         print(model,'FAIL',type(error).__name__)
